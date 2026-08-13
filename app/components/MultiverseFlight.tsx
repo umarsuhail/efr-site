@@ -1,12 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import gsap from "gsap";
 import ScrollTrigger from "gsap/ScrollTrigger";
 import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
 import SpaceParticles from "./SpaceParticles";
-import TrustedPartnersBillboard from "./TrustedPartners";
 import { BiRightArrow } from "react-icons/bi";
+
+const TrustedPartnersBillboard = dynamic(() => import("./TrustedPartners"), {
+  loading: () => <div className="h-20 bg-gradient-to-b from-black/50 to-transparent" />,
+  ssr: true,
+});
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -213,16 +218,50 @@ function BillboardCard({
       const children = Array.from(container.current.querySelectorAll(".anim-word")) as HTMLElement[];
       if (!children.length) return;
 
-      // start with all hidden
-      children.forEach((el) => gsap.set(el, { yPercent: 100, autoAlpha: 0 }));
-      // make the first word visible immediately to avoid an empty gap
-      gsap.set(children[0], { yPercent: 0, autoAlpha: 1 });
+      // Start with all hidden and rotated
+      children.forEach((el) => 
+        gsap.set(el, { 
+          rotationX: 90, 
+          autoAlpha: 0,
+          transformOrigin: "center center",
+        })
+      );
+      
+      // Make the first word visible immediately
+      gsap.set(children[0], { rotationX: 0, autoAlpha: 1 });
 
-      const tl = gsap.timeline({ repeat: -1, repeatDelay: 0.6 });
+      const tl = gsap.timeline({ repeat: -1, repeatDelay: 0.5 });
 
-      children.forEach((el) => {
-        tl.to(el, { yPercent: 0, autoAlpha: 1, duration: 0.45, ease: "power2.out" })
-          .to(el, { yPercent: -100, autoAlpha: 0, duration: 0.45, ease: "power2.in" }, "+=0.9");
+      children.forEach((el, index) => {
+        // 3D flip in from back
+        tl.to(
+          el, 
+          { 
+            rotationX: 0, 
+            autoAlpha: 1, 
+            duration: 0.6, 
+            ease: "back.out"
+          },
+          index === 0 ? 0 : "+=0"
+        );
+        
+        // Stay visible and static
+        tl.to(
+          el,
+          { duration: 3.5 },
+          "+=0"
+        );
+        
+        // 3D flip out to back
+        tl.to(
+          el,
+          {
+            rotationX: -90,
+            autoAlpha: 0,
+            duration: 0.6,
+            ease: "back.in"
+          }
+        );
       });
 
       return () => {
@@ -236,17 +275,32 @@ function BillboardCard({
       <span
         className={`inline-block relative align-middle ml-2 overflow-hidden ${textClass ?? ""}`}
         aria-hidden
-        style={{ lineHeight: 1.1 }}
+        style={{ 
+          lineHeight: 1.1,
+          perspective: "1000px",
+          display: "inline-flex",
+          alignItems: "center"
+        }}
       >
-        <span className="invisible block">{longestWord}</span>
-        <span ref={container} className="absolute inset-0 flex font-bold items-center">
+        <span className="invisible absolute whitespace-nowrap">{longestWord}</span>
+        <span 
+          ref={container} 
+          className="relative inline-flex items-center justify-start font-bold"
+          style={{
+            position: "relative",
+            width: "auto",
+            height: "1em"
+          }}
+        >
           {words.map((w, i) => (
             <span
               key={i}
-              className="anim-word absolute left-0 top-0 whitespace-nowrap text-current"
-              // Ensure words are hidden by default using inline styles so they don't flash
-              // visible when GSAP timelines are not yet initialized or when scrolling remounts occur.
-              style={{ willChange: "transform, opacity", transform: "translateY(100%)", opacity: 0 }}
+              className="anim-word absolute left-0 top-1/2 whitespace-nowrap text-current"
+              style={{ 
+                willChange: "transform, opacity",
+                transformStyle: "preserve-3d",
+                transform: "translateY(-50%)",
+              }}
             >
               {w}
             </span>
