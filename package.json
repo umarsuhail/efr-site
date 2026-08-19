@@ -1,31 +1,47 @@
 {
-  "name": "efr",
+  "name": "umar-suhail-portfolio",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "next lint"
   },
   "dependencies": {
-    "@types/three": "^0.185.3",
+    "@ai-sdk/google": "^3.0.82",
+    "@iconify/react": "^5.0.2",
+    "@types/d3-geo": "^3.1.0",
+    "@types/topojson-client": "^3.1.5",
+    "@vercel/analytics": "^2.0.1",
+    "ai": "^6.0.206",
+    "autoprefixer": "^10.5.0",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^16.4.5",
+    "framer-motion": "^13.1.0",
     "gsap": "^3.15.0",
-    "next": "16.2.12",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "react-icons": "^5.7.0",
-    "three": "^0.185.1"
+    "html2canvas": "^1.4.1",
+    "jsonwebtoken": "^9.0.3",
+    "jspdf": "^4.2.1",
+    "mongodb": "^7.5.0",
+    "next": "^16.1.6",
+    "puppeteer-core": "^25.7.0",
+    "react": "^18",
+    "react-dom": "^18",
+    "sharp": "^0.35.3"
   },
   "devDependencies": {
-    "@iconify-icon/react": "^3.0.3",
-    "@tailwindcss/postcss": "^4",
-    "@types/node": "20.19.43",
-    "@types/react": "19.2.18",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.2.12",
-    "tailwindcss": "^4",
-    "typescript": "6.0.3"
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^20",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "^18.3.7",
+    "eslint": "^8",
+    "eslint-config-next": "^16.3.1",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "file-loader": "^6.2.0",
+    "postcss": "^8.5.14",
+    "puppeteer": "^25.7.0",
+    "tailwindcss": "^3.4.19",
+    "typescript": "5.9.3"
   }
 }
