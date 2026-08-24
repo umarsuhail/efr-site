@@ -1,12 +1,31 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import gsap from "gsap";
 import ScrollTrigger from "gsap/ScrollTrigger";
 import Image from "next/image";
-import React, { useEffect, useRef, useState } from "react";
-import SpaceParticles from "./SpaceParticles";
-import TrustedPartnersBillboard from "./TrustedPartners";
-import { BiRightArrow } from "react-icons/bi";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "@iconify/react";
+import Lenis from '@studio-freight/lenis'
+const cardRoutes: Record<string, string> = {
+  about: "/about",
+  services: "/services",
+  innovation: "/innovation",
+  press: "/press",
+  career: "/career",
+  contact: "/contact",
+};
+
+function dispatchPageTransition(route: string) {
+  window.dispatchEvent(
+    new CustomEvent("page-transition-start", { detail: { route } }),
+  );
+}
+
+const TrustedPartnersBillboard = dynamic(() => import("./TrustedPartners"), {
+  loading: () => <div className="h-20 bg-gradient-to-b from-black/50 to-transparent" />,
+  ssr: true,
+});
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -123,6 +142,19 @@ const cards: FlightCard[] = [
   },
 ];
 
+// Static gradient layers crossfaded via opacity (GPU-compositable) instead of
+// recomputing a `linear-gradient(...)` string from interpolated hex values on
+// every scroll tick, which forces a style recalc + repaint at 60fps.
+const sceneColorStops = [
+  { stop: 0, top: "#ffffff", bottom: "#eef5ff" },
+  { stop: 0.16, top: "#eff6ff", bottom: "#d8ebff" },
+  { stop: 0.3, top: "#124677", bottom: "#124677" },
+  { stop: 0.5, top: "#124677", bottom: "#124677" },
+  { stop: 0.7, top: "#0f172a", bottom: "#091225" },
+  { stop: 0.84, top: "#040b1f", bottom: "#020617" },
+  { stop: 1, top: "#020617", bottom: "#01030a" },
+];
+
 const sectionProgressMap: Record<string, number> = {
   home: 0,
   about: 0.11,
@@ -134,6 +166,20 @@ const sectionProgressMap: Record<string, number> = {
 };
 
 const sectionProgressStops = cards.map((card) => sectionProgressMap[card.id]);
+
+// Scroll targets tuned to land in each card's stable focus zone (not oversized/exit phase).
+const sectionNavTargetMap: Record<string, number> = Object.fromEntries(
+  cards.map((card, index) => [
+    card.id,
+    index === 0 ? 0 : (() => {
+      const current = sectionProgressStops[index];
+      const next = sectionProgressStops[index + 1] ?? 1;
+      const rightSpan = Math.max(next - current, 0.08);
+      const settleOffset = Math.min(rightSpan * 0.18, 0.032);
+      return Math.min(current + settleOffset, next - 0.018, 1);
+    })(),
+  ])
+);
 
 function getActiveSectionId(progress: number) {
   let activeId = cards[0]?.id ?? "home";
@@ -163,23 +209,144 @@ function getRevealWindow(index: number) {
   };
 }
 
-function getFocusWindow(index: number) {
-  const current = sectionProgressStops[index];
-  const previous = index > 0 ? sectionProgressStops[index - 1] : 0;
-  const next =
-    index < sectionProgressStops.length - 1
-      ? sectionProgressStops[index + 1]
-      : 1;
-
-  const leftSpan = Math.max(current - previous, 0.08);
-  const rightSpan = Math.max(next - current, 0.08);
-
-  return {
-    start: Math.max(current - leftSpan * 0.7, 0),
-    peak: current,
-    end: Math.min(current + rightSpan * 0.65, 1),
-  };
+function easeInOutCubic(t: number) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
+
+function animateWindowScrollTo(targetY: number, duration = 1000) {
+  if (typeof window === "undefined") return;
+
+  const startY = window.scrollY;
+  const deltaY = targetY - startY;
+  const startTime = performance.now();
+
+  const tick = (now: number) => {
+    const elapsed = Math.min(1, (now - startTime) / duration);
+    const eased = easeInOutCubic(elapsed);
+    window.scrollTo({ top: startY + deltaY * eased, behavior: "auto" });
+
+    if (elapsed < 1) {
+      requestAnimationFrame(tick);
+    }
+  };
+
+  requestAnimationFrame(tick);
+}
+
+// AnimatedWords component: cycles through provided words using GSAP.
+// Declared at module scope (not inside BillboardCard) so React sees a stable
+// component type across renders instead of a brand-new one every time
+// BillboardCard re-renders — that's what was triggering "Components created
+// during render" and forcing AnimatedWords to remount (losing its GSAP
+// timeline/state) on every parent re-render.
+function AnimatedWords({
+  words,
+  textClass,
+}: {
+  words: string[];
+  textClass?: string;
+}) {
+  const container = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!container.current) return;
+    const children = Array.from(container.current.querySelectorAll(".anim-word")) as HTMLElement[];
+    if (!children.length) return;
+
+    const tl = gsap.timeline({ repeat: -1, repeatDelay: 0.5 });
+    tl.set(children, {
+      rotationX: 90,
+      autoAlpha: 0,
+      transformOrigin: "center center",
+    });
+
+    children.forEach((el, index) => {
+      tl.set(children.filter((_, childIndex) => childIndex !== index), {
+        autoAlpha: 0,
+      });
+
+      // 3D flip in one word at a time.
+      tl.to(
+        el,
+        {
+          rotationX: 0,
+          autoAlpha: 1,
+          duration: 0.6,
+          ease: "back.out"
+        },
+        index === 0 ? 0 : "+=0",
+      );
+
+      // Stay visible and static
+      tl.to(
+        el,
+        { duration: 3.5 },
+        "+=0"
+      );
+
+      // 3D flip out to back
+      tl.to(
+        el,
+        {
+          rotationX: -90,
+          autoAlpha: 0,
+          duration: 0.6,
+          ease: "back.in"
+        }
+      );
+    });
+
+    return () => {
+      tl.kill();
+    };
+  }, [words]);
+
+  const longestWord = words.reduce((a, b) => (a.length >= b.length ? a : b), words[0]);
+
+  return (
+    <span
+      className={`inline-block relative align-middle ml-2 overflow-hidden ${textClass ?? ""}`}
+      aria-hidden
+      style={{
+        lineHeight: 1.1,
+        perspective: "1000px",
+        display: "inline-flex",
+        alignItems: "center",
+        width: "max-content",
+      }}
+    >
+      <span className="invisible whitespace-nowrap font-bold">{longestWord}</span>
+      <span
+        ref={container}
+        className="pointer-events-none absolute left-0 top-1/2 inline-flex -translate-y-1/2 items-center justify-start font-bold"
+        style={{
+          height: "1em",
+          width: "100%",
+        }}
+      >
+        {words.map((w, i) => (
+          <span
+            key={i}
+            className="anim-word absolute left-0 top-1/2 whitespace-nowrap text-current"
+            style={{
+              willChange: "transform, opacity",
+              transformStyle: "preserve-3d",
+              transform: "translateY(-50%)",
+              opacity: i === 0 ? 1 : 0,
+              visibility: i === 0 ? "visible" : "hidden",
+            }}
+          >
+            {w}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+// How far behind its resting z-point a card starts, so it visibly sails
+// forward into place during its reveal window instead of just fading in.
+const SAIL_DISTANCE = 260;
 
 function BillboardCard({
   card,
@@ -192,69 +359,49 @@ function BillboardCard({
   card: FlightCard;
   index: number;
   isMobile: boolean;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement> | null;
   revealStart: number;
   revealEnd: number;
 }) {
+  const shouldPreMountContent = index <= 1;
+  const mountLead = index <= 1 ? 0.02 : 0.06;
   const cardRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const contentMountedRef = useRef(shouldPreMountContent);
+  const contentAnimatedRef = useRef(shouldPreMountContent);
+  const [contentMounted, setContentMounted] = useState(shouldPreMountContent);
 
-  // AnimatedWords component: cycles through provided words using GSAP
-  function AnimatedWords({
-    words,
-    textClass,
-  }: {
-    words: string[];
-    textClass?: string;
-  }) {
-    const container = useRef<HTMLSpanElement>(null);
+  // GSAP owns the desktop transform so React re-renders never stomp it.
+  // These must match the timeline's pre-reveal keyframe exactly below, since
+  // the reveal tween animates FROM whatever the element's current value is.
+  useLayoutEffect(() => {
+    if (isMobile || !cardRef.current) return;
+    const preReveal =
+      index === 0
+        ? { opacity: 1, blur: 0, scale: 1, z: card.z }
+        : { opacity: 0.22, blur: 3.2, scale: 0.95, z: card.z - SAIL_DISTANCE };
+    gsap.set(cardRef.current, {
+      x: card.x,
+      z: preReveal.z,
+      opacity: preReveal.opacity,
+      scale: preReveal.scale,
+      filter: preReveal.blur > 0 ? `blur(${preReveal.blur}px)` : "none",
+      pointerEvents: index === 0 ? "auto" : "none",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    useEffect(() => {
-      if (!container.current) return;
-      const children = Array.from(container.current.querySelectorAll(".anim-word")) as HTMLElement[];
-      if (!children.length) return;
+  // Stagger home card content in on mount
+  useEffect(() => {
 
-      // start with all hidden
-      children.forEach((el) => gsap.set(el, { yPercent: 100, autoAlpha: 0 }));
-      // make the first word visible immediately to avoid an empty gap
-      gsap.set(children[0], { yPercent: 0, autoAlpha: 1 });
-
-      const tl = gsap.timeline({ repeat: -1, repeatDelay: 0.6 });
-
-      children.forEach((el) => {
-        tl.to(el, { yPercent: 0, autoAlpha: 1, duration: 0.45, ease: "power2.out" })
-          .to(el, { yPercent: -100, autoAlpha: 0, duration: 0.45, ease: "power2.in" }, "+=0.9");
-      });
-
-      return () => {
-        tl.kill();
-      };
-    }, [words]);
-
-    const longestWord = words.reduce((a, b) => (a.length >= b.length ? a : b), words[0]);
-
-    return (
-      <span
-        className={`inline-block relative align-middle ml-2 overflow-hidden ${textClass ?? ""}`}
-        aria-hidden
-        style={{ lineHeight: 1.1 }}
-      >
-        <span className="invisible block">{longestWord}</span>
-        <span ref={container} className="absolute inset-0 flex font-bold items-center">
-          {words.map((w, i) => (
-            <span
-              key={i}
-              className="anim-word absolute left-0 top-0 whitespace-nowrap text-current"
-              // Ensure words are hidden by default using inline styles so they don't flash
-              // visible when GSAP timelines are not yet initialized or when scrolling remounts occur.
-              style={{ willChange: "transform, opacity", transform: "translateY(100%)", opacity: 0 }}
-            >
-              {w}
-            </span>
-          ))}
-        </span>
-      </span>
+    if (index !== 0 || isMobile || !contentRef.current) return;
+    const els = Array.from(contentRef.current.children);
+    gsap.fromTo(els,
+      { y: 14, autoAlpha: 0 },
+      { y: 0, autoAlpha: 1, stagger: 0.1, duration: 0.6, ease: "power2.out", delay: 0.4 }
     );
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Helper to extract title prefix when animating words
   const getTitlePrefix = (title: string, words?: string[]) => {
@@ -265,15 +412,37 @@ function BillboardCard({
   };
 
   useEffect(() => {
-    if (!cardRef.current || !containerRef.current || isMobile) return;
+    if (!cardRef.current || !containerRef?.current || isMobile) return;
 
+    const el = cardRef.current;
+    const isLast = index === cards.length - 1;
     const thisStop = sectionProgressStops[index];
     const nextStop = sectionProgressStops[index + 1] ?? 1;
     // window after the peak where the card fades out as camera flies past
     const exitStart = thisStop + (nextStop - thisStop) * 0.35;
     const exitEnd = thisStop + (nextStop - thisStop) * 0.72;
 
-    const trigger = gsap.to(cardRef.current, {
+    const preReveal =
+      index === 0
+        ? { opacity: 1, blur: 0, scale: 1, z: card.z }
+        : { opacity: 0.22, blur: 3.2, scale: 0.95, z: card.z - SAIL_DISTANCE };
+    const stable = { opacity: 1, blur: 0, scale: 1, z: card.z };
+    const postExit = { opacity: 0, blur: 4, scale: 1.06, z: card.z };
+
+    // Applies a rounded blur() during a tween's own onUpdate (only fires
+    // while that tween is actually active, i.e. for a fraction of the
+    // scroll range) instead of every frame across the whole scrollbar.
+    const setRoundedBlur = (from: number, to: number, self: gsap.core.Tween) => {
+      const blur = from + (to - from) * self.progress();
+      const rounded = Math.round(blur);
+      gsap.set(el, { filter: rounded > 0 ? `blur(${rounded}px)` : "none" });
+    };
+
+    // Real GSAP tweens let the engine pre-calculate the interpolation and
+    // only run per-frame work while a given tween is in its active window —
+    // no more evaluating an if/else chain for every card on every scroll
+    // tick regardless of whether that card is anywhere near the viewport.
+    const tl = gsap.timeline({
       scrollTrigger: {
         trigger: containerRef.current,
         start: "top top",
@@ -281,54 +450,92 @@ function BillboardCard({
         scrub: 0.6,
         onUpdate: (self) => {
           const progress = self.progress;
-          let opacity = 0;
-          let blur = 0;
-          let scale = 1;
 
-          if (progress < revealStart) {
-            opacity = index === 0 ? 1 : 0.22;
-            blur = index === 0 ? 0 : 3.2;
-            scale = index === 0 ? 1 : 0.95;
-          } else if (progress < revealEnd) {
-            opacity = gsap.utils.mapRange(revealStart, revealEnd, index === 0 ? 1 : 0.42, 1, progress);
-            blur = gsap.utils.mapRange(revealStart, revealEnd, index === 0 ? 0 : 2.1, 0, progress);
-            scale = gsap.utils.mapRange(revealStart, revealEnd, index === 0 ? 1 : 0.97, 1, progress);
-          } else if (index < cards.length - 1 && progress < exitStart) {
-            opacity = 1;
-            blur = 0;
-            scale = 1;
-          } else if (index < cards.length - 1 && progress < exitEnd) {
-            // fade out as camera flies past this card
-            const t = (progress - exitStart) / (exitEnd - exitStart);
-            opacity = 1 - t;
-            blur = t * 4;
-            scale = 1 + t * 0.06;
-          } else if (index < cards.length - 1) {
-            opacity = 0;
-            blur = 4;
-            scale = 1.06;
-          } else {
-            opacity = 1;
+          // Lazy-mount content just before the card becomes visible
+          if (!contentMountedRef.current && progress >= Math.max(0, revealStart - mountLead)) {
+            contentMountedRef.current = true;
+            setContentMounted(true);
           }
 
-          gsap.set(cardRef.current, {
-            opacity: Math.min(1, Math.max(0, opacity)),
-            filter: `blur(${blur}px)`,
-            scale,
-          });
+          if (
+            contentMountedRef.current &&
+            !contentAnimatedRef.current &&
+            contentRef.current &&
+            progress >= Math.max(0, revealStart + 0.005)
+          ) {
+            contentAnimatedRef.current = true;
+            const els = Array.from(contentRef.current.children);
+            gsap.fromTo(
+              els,
+              { y: 18, autoAlpha: 0 },
+              { y: 0, autoAlpha: 1, stagger: 0.1, duration: 0.65, ease: "power3.out" },
+            );
+          }
         },
       },
-      opacity: 1,
-      filter: "blur(0px)",
-      scale: 1,
-      duration: 0,
     });
 
+    // Sail/fade into the stable, focused position.
+    tl.to(
+      el,
+      {
+        z: stable.z,
+        opacity: stable.opacity,
+        scale: stable.scale,
+        duration: Math.max(revealEnd - revealStart, 0.0001),
+        ease: "none",
+        onUpdate: function (this: gsap.core.Tween) {
+          setRoundedBlur(preReveal.blur, stable.blur, this);
+        },
+      },
+      revealStart,
+    );
+
+    // Only the fully-focused, unblurred stable phase should accept clicks —
+    // otherwise a faded/blurred card can sit in front of the active one and
+    // swallow pointer events meant for its button.
+    tl.set(el, { pointerEvents: "auto" }, revealEnd);
+
+    if (!isLast) {
+      // For most cards exitStart falls comfortably after revealEnd, leaving
+      // a real "stable" gap where nothing touches opacity/scale/blur. But
+      // for cards whose gap to the *next* section is much smaller than their
+      // gap to the *previous* one (e.g. "innovation"), raw exitStart can
+      // land before revealEnd. Clamping the fade's start to revealEnd keeps
+      // it from ever overlapping the reveal tween — two tweens racing to set
+      // the same properties in the same window produces a visibly janky,
+      // non-monotonic fade, and would also leave pointerEvents stuck "auto"
+      // forever (its "none" set firing before the reveal tween's "auto" set).
+      const fadeStart = Math.max(exitStart, revealEnd);
+
+      // Fade out as the camera flies past this card.
+      tl.to(
+        el,
+        {
+          opacity: postExit.opacity,
+          scale: postExit.scale,
+          duration: Math.max(exitEnd - exitStart, 0.0001),
+          ease: "none",
+          onUpdate: function (this: gsap.core.Tween) {
+            setRoundedBlur(stable.blur, postExit.blur, this);
+          },
+        },
+        fadeStart,
+      );
+      tl.set(el, { pointerEvents: "none" }, fadeStart);
+    }
+
+    // Pad the timeline out to progress 1 so the ScrollTrigger scrub maps
+    // scroll progress directly onto timeline time 1:1 — without this, the
+    // timeline's own duration (ending at whichever keyframe was added last)
+    // would get stretched to fill the scrub range, shifting every keyframe.
+    tl.to({}, { duration: 0 }, 1);
+
     return () => {
-      trigger.scrollTrigger?.kill();
-      trigger.kill();
+      tl.scrollTrigger?.kill();
+      tl.kill();
     };
-  }, [card, index, isMobile, containerRef, revealStart, revealEnd]);
+  }, [card, index, isMobile, containerRef, revealStart, revealEnd, mountLead]);
 
   const isLight = card.tone === "light";
   const alignmentClass =
@@ -340,57 +547,106 @@ function BillboardCard({
   const panelClass = isLight
     ? "border-white/85 bg-white/74 shadow-[0_20px_64px_rgba(20,40,90,0.16)]"
     : "border-white/20 bg-slate-950/78 shadow-[0_24px_90px_rgba(2,8,23,0.52)]";
+  const loaderPanelClass =
+    "border-white/30 bg-white/14 shadow-[0_20px_64px_rgba(20,40,90,0.14)]";
   const badgeClass = isLight
     ? "border-[#124677]/15 bg-[#124677]/10 text-[#124677]"
     : "border-sky-200/12 bg-sky-200/8 text-sky-100";
   const buttonClass = isLight
     ? "border-blue-200 bg-white/72 text-[#124677] hover:bg-blue-50"
     : "border-sky-200/20 bg-white/10 text-sky-50 hover:bg-white/14";
+  const loaderTintClass = isLight ? "bg-white/35" : "bg-white/18";
+  const loaderLineClass = isLight ? "bg-[#124677]/12" : "bg-white/22";
 
   return (
     <div
       ref={cardRef}
       style={{
         width: isMobile ? "min(90vw, 420px)" : card.width,
-        transform: isMobile ? "translateX(0)" : `translate3d(${card.x}px, 0, ${card.z}px)`,
+        // desktop transform is set by GSAP via useLayoutEffect; only mobile needs inline transform
+        ...(isMobile ? { transform: "translateX(0)" } : {}),
       }}
-      className={`absolute flex rounded-[1.5rem] border p-5 backdrop-blur-xl sm:rounded-[2rem] sm:p-8 lg:p-10 ${panelClass}`}
+      className={`absolute flex rounded-[1.5rem] border p-5 backdrop-blur-xl sm:rounded-[2rem] sm:p-8 lg:p-10 ${contentMounted ? panelClass : loaderPanelClass}`}
     >
-      <div className={`flex w-full flex-col ${alignmentClass}`}>
-        <span
-          className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.32em] ${badgeClass}`}
-        >
-          {card.eyebrow}
-        </span>
-        <div
-          className={`mt-5 max-w-[22ch] text-2xl font-semibold leading-tight sm:mt-6 sm:text-3xl lg:text-5xl ${titleClass}`}
-        >
-          {card.dynamicWords && card.dynamicWords.length ? (
-            <>
-              {getTitlePrefix(card.title, card.dynamicWords)}
-              <AnimatedWords words={card.dynamicWords} textClass={titleClass} />
-            </>
-          ) : (
-            card.title
-          )}
+      {contentMounted ? (
+        <div ref={contentRef} className={`flex w-full flex-col ${alignmentClass}`}>
+          <span
+            className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.32em] ${badgeClass}`}
+          >
+            {card.eyebrow}
+          </span>
+          <div
+            className={`mt-5 max-w-[22ch] text-2xl font-semibold leading-tight sm:mt-6 sm:text-3xl lg:text-5xl ${titleClass}`}
+          >
+            {card.dynamicWords && card.dynamicWords.length ? (
+              <>
+                {getTitlePrefix(card.title, card.dynamicWords)}
+                <AnimatedWords words={card.dynamicWords} textClass={titleClass} />
+              </>
+            ) : (
+              card.title
+            )}
+          </div>
+          <p
+            className={`mt-4 max-w-[38ch] text-sm leading-6 sm:mt-5 sm:text-base sm:leading-7 lg:text-xl ${bodyClass}`}
+          >
+            {card.description}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              const route = cardRoutes[card.id];
+              if (route) dispatchPageTransition(route);
+            }}
+            className={`mt-6 rounded-full border px-6 py-3 text-sm font-semibold transition duration-300 hover:-translate-y-1 flex gap-2 items-center sm:mt-8 ${buttonClass}${cardRoutes[card.id] ? "" : " opacity-0 pointer-events-none"}`}
+          >
+            {card.cta} <Icon icon="bi:arrow-right" />
+          </button>
         </div>
-        <p
-          className={`mt-4 max-w-[38ch] text-sm leading-6 sm:mt-5 sm:text-base sm:leading-7 lg:text-xl ${bodyClass}`}
+      ) : (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none relative flex h-full min-h-[240px] w-full items-stretch overflow-hidden rounded-[1.25rem] ${loaderTintClass}`}
         >
-          {card.description}
-        </p>
-        <button
-          type="button"
-          className={`mt-6 rounded-full border px-6 py-3 text-sm font-semibold transition duration-300 hover:-translate-y-1 flex gap-2 items-center sm:mt-8 ${buttonClass}`}
-        >
-          {card.cta} <BiRightArrow></BiRightArrow>
-        </button>
-      </div>
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,255,255,0.38),transparent_42%),radial-gradient(circle_at_80%_70%,rgba(255,255,255,0.22),transparent_38%)] opacity-90" />
+          <div className="absolute inset-0 backdrop-blur-md" />
+          <div className="absolute inset-0 bg-[linear-gradient(115deg,transparent_0%,rgba(255,255,255,0.24)_30%,transparent_55%)] animate-pulse" />
+          <div className={`relative z-10 flex w-full flex-col ${alignmentClass} justify-end gap-3 p-6 opacity-90`}>
+            <div className={`h-9 w-34 rounded-full border ${loaderLineClass}`} />
+            <div className={`h-8 w-3/4 rounded-xl ${loaderLineClass}`} />
+            <div className={`h-8 w-2/3 rounded-xl ${loaderLineClass}`} />
+            <div className={`mt-1 h-4 w-5/6 rounded-full ${loaderLineClass}`} />
+            <div className={`h-4 w-2/3 rounded-full ${loaderLineClass}`} />
+            <div className={`mt-2 h-11 w-32 rounded-full border ${loaderLineClass}`} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function MobileCard({ card }: { card: FlightCard }) {
+  const sectionRef = useRef<HTMLElement>(null);
+  const mountedRef = useRef(false);
+  const [contentMounted, setContentMounted] = useState(false);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting && !mountedRef.current) {
+          mountedRef.current = true;
+          setContentMounted(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: "300px 0px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
   const isLight = card.tone === "light";
   const titleClass = isLight ? "text-[#124677]" : "text-sky-100";
   const bodyClass = isLight ? "text-slate-600" : "text-slate-300";
@@ -406,30 +662,40 @@ function MobileCard({ card }: { card: FlightCard }) {
 
   return (
     <section
+      ref={sectionRef}
       id={`section-${card.id}`}
       className={`w-full rounded-3xl border p-5 backdrop-blur-xl sm:p-6 ${panelClass}`}
+      style={{ minHeight: "180px" }}
     >
-      <div className="flex w-full flex-col items-start text-left">
-        <span
-          className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] ${badgeClass}`}
-        >
-          {card.eyebrow}
-        </span>
-        <h2
-          className={`mt-4 text-2xl font-semibold leading-tight ${titleClass}`}
-        >
-          {card.title}
-        </h2>
-        <p className={`mt-3 text-sm leading-6 ${bodyClass}`}>
-          {card.description}
-        </p>
-        <button
-          type="button"
-          className={`mt-5 rounded-full border px-5 py-2.5 text-sm font-semibold transition duration-300 ${buttonClass}`}
-        >
-          {card.cta}
-        </button>
-      </div>
+      {contentMounted ? (
+        <div className="flex w-full flex-col items-start text-left">
+          <span className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] ${badgeClass}`}>
+            {card.eyebrow}
+          </span>
+          <h2 className={`mt-4 text-2xl font-semibold leading-tight ${titleClass}`}>
+            {card.title}
+          </h2>
+          <p className={`mt-3 text-sm leading-6 ${bodyClass}`}>{card.description}</p>
+          <button
+            type="button"
+            onClick={() => {
+              const route = cardRoutes[card.id];
+              if (route) dispatchPageTransition(route);
+            }}
+            className={`mt-5 rounded-full border px-5 py-2.5 text-sm font-semibold transition duration-300 ${buttonClass}${cardRoutes[card.id] ? "" : " opacity-0 pointer-events-none"}`}
+          >
+            {card.cta}
+          </button>
+        </div>
+      ) : (
+        <div className="animate-pulse space-y-3 pt-1">
+          <div className="h-5 w-24 rounded-full bg-current opacity-10" />
+          <div className="h-7 w-4/5 rounded-lg bg-current opacity-10" />
+          <div className="h-4 w-full rounded-md bg-current opacity-[0.07]" />
+          <div className="h-4 w-3/4 rounded-md bg-current opacity-[0.07]" />
+          <div className="mt-3 h-9 w-28 rounded-full bg-current opacity-10" />
+        </div>
+      )}
     </section>
   );
 }
@@ -441,11 +707,14 @@ export default function MultiverseFlight() {
   const [isDark, setIsDark] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
   const sceneRef = useRef<HTMLDivElement>(null);
+  const sceneLayerRefs = useRef<(HTMLDivElement | null)[]>([]);
   const heroImageRef = useRef<HTMLDivElement>(null);
   const gifRef = useRef<HTMLDivElement>(null);
   const glowTopRef = useRef<HTMLDivElement>(null);
   const glowDeepRef = useRef<HTMLDivElement>(null);
   const movingSceneRef = useRef<HTMLDivElement>(null);
+  const currentSectionIndexRef = useRef(0);
+  const isGlidingRef = useRef(false);
 
   useEffect(() => {
     const onResize = () => {
@@ -459,7 +728,30 @@ export default function MultiverseFlight() {
       window.removeEventListener("resize", onResize);
     };
   }, []);
+  useEffect(() => {
+    const lenis = new Lenis({
+      duration: 1.2,
+      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)), // standard easing
+      orientation: 'vertical',
+      gestureOrientation: 'vertical',
+      smoothWheel: true,
+      wheelMultiplier: 1,
+      touchMultiplier: 2,
+    })
 
+    function raf(time: number) {
+      lenis.raf(time)
+      requestAnimationFrame(raf)
+    }
+
+    requestAnimationFrame(raf)
+
+    // Sync GSAP ScrollTrigger with Lenis
+    lenis.on('scroll', ScrollTrigger.update)
+
+    // Clean up
+    return () => lenis.destroy()
+  }, [])
   useEffect(() => {
     if (!containerRef.current) return;
 
@@ -470,76 +762,36 @@ export default function MultiverseFlight() {
       scrub: 0.6,
       onUpdate: (self) => {
         const progress = self.progress;
-        setScrollProgress(progress);
-        setIsDark(progress >= 0.36);
-
-        // Color interpolation
-        const getColor = (progress: number, stops: number[], colors: string[]) => {
-          let colorStart = colors[0];
-          let colorEnd = colors[0];
-          let progressStart = 0;
-          let progressEnd = 1;
-
-          for (let i = 0; i < stops.length; i++) {
-            if (progress >= stops[i]) {
-              if (i < stops.length - 1) {
-                colorStart = colors[i];
-                colorEnd = colors[i + 1];
-                progressStart = stops[i];
-                progressEnd = stops[i + 1];
-              } else {
-                colorStart = colors[i];
-                colorEnd = colors[i];
-              }
-            }
+        if (containerRef.current) {
+          if (progress >= 0.36) {
+            containerRef.current.classList.add("theme-dark");
+          } else {
+            containerRef.current.classList.remove("theme-dark");
           }
-
-          const ratio = (progress - progressStart) / (progressEnd - progressStart);
-          return ratio > 0.5 ? colorEnd : colorStart;
-        };
-
-        const topColorStops = [0, 0.28, 0.44, 0.62, 1];
-        const topColorValues = ["#ffffff", "#eff6ff", "#0f172a", "#040b1f", "#020617"];
-        const bottomColorStops = [0, 0.28, 0.44, 0.62, 1];
-        const bottomColorValues = ["#eef5ff", "#d8ebff", "#091225", "#020617", "#01030a"];
-
-        const topColor = getColor(progress, topColorStops, topColorValues);
-        const bottomColor = getColor(progress, bottomColorStops, bottomColorValues);
-
-        if (sceneRef.current) {
-          sceneRef.current.style.background = `linear-gradient(180deg, ${topColor} 0%, ${bottomColor} 100%)`;
         }
 
-        // Hero image opacity, X, and scale
-        let heroOpacity = 1;
-        let heroX = 0;
-        let heroScale = 1;
-        let heroY = 20;
-
-        if (progress < 0.16) {
-          heroOpacity = 1;
-          heroX = 0;
-          heroScale = 1;
-        } else if (progress < 0.42) {
-          const heroProgress = (progress - 0.16) / (0.42 - 0.16);
-          heroOpacity = 1 - (heroProgress * 0.6);
-          heroX = heroProgress * 120;
-          heroScale = 1 + (heroProgress * 0.06 - heroProgress * 0.22);
-          heroY = -14 * heroProgress;
-        } else {
-          heroOpacity = 1;
-          heroX = 120;
-          heroScale = 0.84;
-          heroY = -14;
+        // Crossfade between two adjacent static gradient layers via opacity
+        // (GPU-compositable) instead of recomputing a gradient string from
+        // interpolated hex values on every tick.
+        let segmentIndex = 0;
+        for (let i = 0; i < sceneColorStops.length - 1; i++) {
+          if (progress >= sceneColorStops[i].stop) segmentIndex = i;
         }
+        const segStart = sceneColorStops[segmentIndex].stop;
+        const segEnd = sceneColorStops[segmentIndex + 1]?.stop ?? 1;
+        const segT = Math.min(1, Math.max(0, (progress - segStart) / Math.max(segEnd - segStart, 0.0001)));
+
+        sceneLayerRefs.current.forEach((el, i) => {
+          if (!el) return;
+          const opacity = i === segmentIndex ? 1 - segT : i === segmentIndex + 1 ? segT : 0;
+          gsap.set(el, { opacity });
+        });
+
+        // Fade logo out gently as scene darkens
+        const heroOpacity = progress < 0.28 ? 1 : progress < 0.44 ? 1 - (progress - 0.28) / (0.30 - 0.10) * 1 : 1;
 
         if (heroImageRef.current) {
-          gsap.set(heroImageRef.current, {
-            opacity: heroOpacity,
-            x: heroX,
-            y: heroY,
-            scale: heroScale,
-          });
+          gsap.set(heroImageRef.current, { opacity: heroOpacity });
         }
 
         // Glow animations
@@ -596,13 +848,7 @@ export default function MultiverseFlight() {
 
     // Keep the brand/logo static and minimally styled — remove continuous animation.
     // Use gsap.set only to ensure consistent initial styling across renders.
-    gsap.set(heroImageRef.current, {
-      opacity: 1,
-      x: 0,
-      y: 0,
-      scale: 1,
-      rotateZ: 0,
-    });
+    gsap.set(heroImageRef.current, { opacity: 1, x: 0, y: 0, scale: 1 });
   }, []);
 
   useEffect(() => {
@@ -610,9 +856,12 @@ export default function MultiverseFlight() {
       const customEvent = event as CustomEvent<{ id?: string }>;
       const targetId = customEvent.detail?.id;
       const targetProgress = targetId
-        ? sectionProgressMap[targetId]
+        ? sectionNavTargetMap[targetId]
         : undefined;
       const container = containerRef.current;
+      const prefersReducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
 
       if (window.innerWidth < 1024 && targetId) {
         document.getElementById(`section-${targetId}`)?.scrollIntoView({
@@ -629,11 +878,14 @@ export default function MultiverseFlight() {
       const containerTop =
         window.scrollY + container.getBoundingClientRect().top;
       const scrollableHeight = container.offsetHeight - window.innerHeight;
+      const targetTop = containerTop + scrollableHeight * targetProgress;
 
-      window.scrollTo({
-        top: containerTop + scrollableHeight * targetProgress,
-        behavior: "smooth",
-      });
+      if (prefersReducedMotion) {
+        window.scrollTo({ top: targetTop, behavior: "auto" });
+        return;
+      }
+
+      animateWindowScrollTo(targetTop, 950);
     };
 
     window.addEventListener(
@@ -652,6 +904,8 @@ export default function MultiverseFlight() {
   useEffect(() => {
     const progress = Math.min(1, Math.max(0, scrollProgress));
     const activeId = getActiveSectionId(progress);
+    const activeIndex = cards.findIndex((card) => card.id === activeId);
+    if (activeIndex >= 0) currentSectionIndexRef.current = activeIndex;
 
     window.dispatchEvent(
       new CustomEvent("flight-progress-update", {
@@ -659,6 +913,132 @@ export default function MultiverseFlight() {
       }),
     );
   }, [scrollProgress]);
+
+  // A deliberate double-scroll (two same-direction wheel ticks in quick
+  // succession) or an arrow key press glides to the next/previous section.
+  // A single, ordinary wheel tick is left completely alone so normal
+  // scrolling stays native and smooth instead of being hijacked every time.
+  useEffect(() => {
+    if (isMobile) return;
+
+    const wheelTickCountRef = { current: 0 };
+    const lastWheelDirectionRef = { current: 0 };
+    let wheelResetTimeout: number | undefined;
+    const WHEEL_TICKS_TO_GLIDE = 2;
+    const WHEEL_TICK_WINDOW_MS = 260;
+
+    const glideToIndex = (targetIndex: number) => {
+      const container = containerRef.current;
+      if (!container) return;
+
+      const clampedIndex = Math.max(0, Math.min(cards.length - 1, targetIndex));
+      const targetId = cards[clampedIndex].id;
+      const targetProgress = sectionNavTargetMap[targetId] ?? 0;
+
+      const containerTop = window.scrollY + container.getBoundingClientRect().top;
+      const scrollableHeight = container.offsetHeight - window.innerHeight;
+      const targetTop = containerTop + scrollableHeight * targetProgress;
+
+      currentSectionIndexRef.current = clampedIndex;
+
+      const prefersReducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      if (prefersReducedMotion) {
+        window.scrollTo({ top: targetTop, behavior: "auto" });
+        return;
+      }
+
+      const duration = 850;
+      isGlidingRef.current = true;
+      animateWindowScrollTo(targetTop, duration);
+      window.setTimeout(() => {
+        isGlidingRef.current = false;
+      }, duration + 60);
+    };
+
+    const isWithinContainer = () => {
+      const container = containerRef.current;
+      if (!container) return false;
+      const rect = container.getBoundingClientRect();
+      return rect.top <= 0 && rect.bottom >= window.innerHeight;
+    };
+
+    const canGlide = (direction: number) => {
+      const atFirstSection = currentSectionIndexRef.current === 0;
+      const atLastSection = currentSectionIndexRef.current === cards.length - 1;
+      if (direction < 0 && atFirstSection) return false;
+      if (direction > 0 && atLastSection) return false;
+      return true;
+    };
+
+    const handleWheel = (event: WheelEvent) => {
+      if (!isWithinContainer()) return;
+
+      // Swallow extra ticks while a glide animation is already in flight so
+      // trackpad momentum can't fight the programmatic scroll and stutter.
+      if (isGlidingRef.current) {
+        event.preventDefault();
+        return;
+      }
+
+      const direction = event.deltaY > 0 ? 1 : event.deltaY < 0 ? -1 : 0;
+      if (direction === 0 || !canGlide(direction)) return;
+
+      if (direction !== lastWheelDirectionRef.current) {
+        wheelTickCountRef.current = 0;
+      }
+      lastWheelDirectionRef.current = direction;
+      wheelTickCountRef.current += 1;
+
+      if (wheelResetTimeout !== undefined) window.clearTimeout(wheelResetTimeout);
+      wheelResetTimeout = window.setTimeout(() => {
+        wheelTickCountRef.current = 0;
+      }, WHEEL_TICK_WINDOW_MS);
+
+      if (wheelTickCountRef.current < WHEEL_TICKS_TO_GLIDE) {
+        // First tick: let it scroll normally, no interception.
+        return;
+      }
+
+      event.preventDefault();
+      wheelTickCountRef.current = 0;
+      glideToIndex(currentSectionIndexRef.current + direction);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditableTarget =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isEditableTarget) return;
+
+      const direction =
+        event.key === "ArrowDown" || event.key === "ArrowRight"
+          ? 1
+          : event.key === "ArrowUp" || event.key === "ArrowLeft"
+            ? -1
+            : 0;
+      if (direction === 0) return;
+      if (!isWithinContainer() || isGlidingRef.current || !canGlide(direction)) return;
+
+      event.preventDefault();
+      glideToIndex(currentSectionIndexRef.current + direction);
+    };
+
+    window.addEventListener("wheel", handleWheel, { passive: false });
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("wheel", handleWheel);
+      window.removeEventListener("keydown", handleKeyDown);
+      if (wheelResetTimeout !== undefined) window.clearTimeout(wheelResetTimeout);
+    };
+  }, [isMobile]);
 
   if (isMobile) {
     return (
@@ -680,7 +1060,6 @@ export default function MultiverseFlight() {
 
   return (
     <>
-      <SpaceParticles />
       <div
         ref={containerRef}
         className="relative h-[1100vh] w-full bg-transparent"
@@ -693,7 +1072,21 @@ export default function MultiverseFlight() {
             ref={sceneRef}
             className="absolute inset-0"
             style={{ opacity: 0.8 }}
-          />
+          >
+            {sceneColorStops.map((layer, i) => (
+              <div
+                key={layer.stop}
+                ref={(el) => {
+                  sceneLayerRefs.current[i] = el;
+                }}
+                className="absolute inset-0 will-change-[opacity]"
+                style={{
+                  background: `linear-gradient(180deg, ${layer.top} 0%, ${layer.bottom} 100%)`,
+                  opacity: i === 0 ? 1 : 0,
+                }}
+              />
+            ))}
+          </div>
           <div
             ref={glowTopRef}
             className="absolute inset-x-0 top-0 h-[45vh] bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.9),_transparent_62%)]"
@@ -705,25 +1098,35 @@ export default function MultiverseFlight() {
 
           <div
             ref={heroImageRef}
-            // place logo near the bottom-right on large screens with minimal animation
-            className="pointer-events-none absolute right-[7vw] bottom-0 hidden w-[24vw] min-w-[260px] rounded-[2.2rem] bg-white/10 p-6 backdrop-blur-md lg:flex"
+
           >
-            <div className="relative flex w-full items-center justify-center overflow-hidden rounded-[1.8rem]">
-              <Image
-                src={isDark ? "/EFR-3D.png" : "/EFR-B-3D.png"}
+            <div className="relative flex aspect-[2.8/1] w-full items-center justify-center overflow-hidden rounded-[1.8rem]">
+              {/* <Image
+                src="/EFR-B-3D.png"
                 alt="EFR 3D Logo"
-                width={520}
-                height={360}
-                className={`h-full w-full object-contain ${isDark ? "mix-blend-multiply" : "mix-blend-screen"}`}
+                fill
+                sizes="18vw"
+                className={`object-contain mix-blend-screen transition-opacity duration-700 ease-in-out ${isDark ? "opacity-0" : "opacity-100"}`}
                 priority
-              />
+              /> */}
+              {/* <Image
+                src="/EFR-3D.png"
+                alt=""
+                aria-hidden="true"
+                fill
+                sizes="18vw"
+                className={`object-contain mix-blend-multiply transition-opacity duration-700 ease-in-out ${isDark ? "opacity-100" : "opacity-0"}`}
+                priority
+              /> */}
             </div>
           </div>
 
           <div
             ref={movingSceneRef}
+
             style={{
-              transformStyle: "preserve-3d",
+              willChange: "transform",
+              transformStyle: "preserve-3d"
             }}
             className="absolute inset-0 flex items-center justify-center"
           >
@@ -743,6 +1146,7 @@ export default function MultiverseFlight() {
                   height={320}
                   className="h-full w-full object-contain"
                   priority
+                  unoptimized
                 />
               </div>
             </div>
